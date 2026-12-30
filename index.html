@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local LLM VRAM Calculator</title>
+<meta name="description" content="Estimates the VRAM and RAM a local large language model needs from its parameters, GGUF quantization and context length (weights + KV cache + margin), and tells you whether it fits on your GPU.">
+<style>body{margin:0;padding:16px;background:#f5f7fb}main{max-width:900px;margin:0 auto}</style>
+</head>
+<body>
+<main>
+<div id="pah-vram" class="pah-vram">
+<style>
+.pah-vram{--b:#e3e9f3;--t:#14213d;--m:#5b667a;--a:#1d4ed8;--ok:#047857;--okb:#ecfdf5;--w:#b45309;--wb:#fffbeb;--no:#b91c1c;--nob:#fef2f2;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--t);border:1px solid var(--b);border-radius:16px;background:#fff;padding:18px;margin:18px 0;box-shadow:0 8px 25px rgba(31,48,78,.06)}
+.pah-vram *{box-sizing:border-box}
+.pah-vram .vr-title{margin:0 0 4px;font-size:1.25rem;font-weight:800}
+.pah-vram .vr-sub{margin:0 0 14px;color:var(--m);font-size:.92rem}
+.pah-vram .vr-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}
+.pah-vram label{display:block;font-weight:700;font-size:.84rem;margin:10px 0 4px}
+.pah-vram label small{font-weight:500;color:var(--m)}
+.pah-vram input,.pah-vram select{width:100%;border:1px solid var(--b);border-radius:9px;padding:8px 10px;font:14px/1.4 system-ui,sans-serif;color:var(--t);background:#fff}
+.pah-vram input:focus,.pah-vram select:focus{outline:2px solid #bfd3ff;border-color:var(--a)}
+.pah-vram details{margin:12px 0 0;border:1px dashed var(--b);border-radius:10px;padding:8px 12px}
+.pah-vram summary{cursor:pointer;font-weight:700;font-size:.88rem}
+.pah-vram .vr-out{margin:16px 0 0;border:1px solid var(--b);border-radius:12px;background:#f8fafd;padding:14px}
+.pah-vram .vr-total{font-size:2rem;font-weight:800;line-height:1.1}
+.pah-vram .vr-total small{font-size:.95rem;color:var(--m);font-weight:600}
+.pah-vram .vr-bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e8edf6;margin:10px 0 6px}
+.pah-vram .vr-bar span{display:block;height:100%}
+.pah-vram .vr-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:.82rem;color:var(--m)}
+.pah-vram .vr-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.pah-vram .vr-verdict{margin:12px 0 0;border-radius:10px;padding:10px 12px;font-size:.93rem;border:1px solid}
+.pah-vram .vr-ok{background:var(--okb);border-color:#a7f3d0}
+.pah-vram .vr-part{background:var(--wb);border-color:#fcd34d}
+.pah-vram .vr-no{background:var(--nob);border-color:#fecaca}
+.pah-vram .vr-verdict b{font-size:1rem}
+.pah-vram table{width:100%;border-collapse:collapse;font-size:.86rem;margin:12px 0 0}
+.pah-vram th,.pah-vram td{border-bottom:1px solid var(--b);padding:6px 8px;text-align:left}
+.pah-vram td.n,.pah-vram th.n{text-align:right;font-variant-numeric:tabular-nums}
+.pah-vram tr.vr-sel td{background:#eef3ff;font-weight:700}
+.pah-vram .vr-btns{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.pah-vram .vr-btns button{border:0;border-radius:9px;padding:9px 14px;font:700 14px/1.2 system-ui,sans-serif;cursor:pointer;background:#e8eefb;color:var(--a)}
+.pah-vram .vr-note{color:var(--m);font-size:.8rem;margin:10px 0 0}
+.pah-vram .vr-live{position:absolute;left:-9999px}
+@media (max-width:700px){.pah-vram{padding:14px}.pah-vram .vr-grid{grid-template-columns:1fr 1fr}.pah-vram .vr-total{font-size:1.6rem}.pah-vram .vr-hide-m{display:none}}
+</style>
+<p class="vr-title">Local LLM VRAM Calculator</p>
+<p class="vr-sub">Pick a model, a quantization and how much text it should remember. The calculator estimates the memory it needs and tells you whether it fits on your graphics card.</p>
+<div class="vr-grid">
+<div style="grid-column:span 2"><label for="vr-model">Model</label><select id="vr-model"></select></div>
+<div><label for="vr-quant">Quantization <small>GGUF</small></label><select id="vr-quant"></select></div>
+<div><label for="vr-ctx">Context length <small>tokens</small></label><select id="vr-ctx"></select></div>
+<div><label for="vr-gpu">Your GPU memory <small>GB</small></label><input id="vr-gpu" type="number" min="0" max="512" step="1" value="8" inputmode="numeric"></div>
+<div><label for="vr-ram">Your system RAM <small>GB</small></label><input id="vr-ram" type="number" min="0" max="2048" step="1" value="16" inputmode="numeric"></div>
+</div>
+<details id="vr-adv"><summary>Advanced: custom model and KV cache</summary>
+<div class="vr-grid">
+<div><label for="vr-p">Parameters <small>billions</small></label><input id="vr-p" type="number" min="0.1" step="0.1"></div>
+<div><label for="vr-l">Layers</label><input id="vr-l" type="number" min="1" step="1"></div>
+<div><label for="vr-kv">KV heads</label><input id="vr-kv" type="number" min="1" step="1"></div>
+<div><label for="vr-hd">Head size</label><input id="vr-hd" type="number" min="16" step="16"></div>
+<div><label for="vr-kvq">KV cache precision</label><select id="vr-kvq"><option value="2">F16 (default)</option><option value="1.0625">Q8_0 (about half)</option></select></div>
+<div><label for="vr-m">Safety margin <small>%</small></label><input id="vr-m" type="number" min="0" max="50" step="1" value="10"></div>
+</div>
+<p class="vr-note">Editing any of these switches the model to "Custom". Layers, KV heads and head size are in the model's config.json or technical report.</p>
+</details>
+<div class="vr-out" aria-live="polite">
+<div class="vr-total" id="vr-total">–</div>
+<div class="vr-bar" id="vr-bar"><span id="vr-bw" style="background:#1d4ed8"></span><span id="vr-bk" style="background:#db2777"></span><span id="vr-bm" style="background:#94a3b8"></span></div>
+<div class="vr-legend"><span><i style="background:#1d4ed8"></i>Model weights <b id="vr-w">–</b></span><span><i style="background:#db2777"></i>KV cache (context) <b id="vr-k">–</b></span><span><i style="background:#94a3b8"></i>Safety margin <b id="vr-mm">–</b></span></div>
+<div class="vr-verdict" id="vr-verdict"></div>
+<table><thead><tr><th>Quantization</th><th class="n">Bits/weight</th><th class="n">Total</th><th class="n vr-hide-m">Quality (rough)</th><th class="n">On your GPU</th></tr></thead><tbody id="vr-rows"></tbody></table>
+<div class="vr-btns"><button type="button" id="vr-share">Copy link to this setup</button></div>
+</div>
+<p class="vr-note">Estimates. Weights use the bits per weight llama.cpp measured for each GGUF type on Llama 3.1 8B; other models land close but not exactly. KV cache = 2 × layers × KV heads × head size × context × bytes per value. The safety margin covers the app, compute buffers and your desktop, and is our own rule of thumb, not a fixed number. 1 GB here = 1024³ bytes, the way GPU memory is reported.</p>
+<span class="vr-live" id="vr-live" aria-live="assertive"></span>
+<script>
+(function(){
+var R=document.getElementById('pah-vram');if(!R||R.dataset.ready)return;R.dataset.ready='1';
+function $(i){return document.getElementById(i)}
+var M=[
+{id:'gemma2-2b',n:'Gemma 2 2B',p:2.61,l:26,kv:4,hd:256,c:8192},
+{id:'qwen25-7b',n:'Qwen2.5 7B',p:7,l:28,kv:4,hd:128,c:131072},
+{id:'mistral-7b',n:'Mistral 7B v0.1',p:7,l:32,kv:8,hd:128,c:8192},
+{id:'llama31-8b',n:'Llama 3.1 8B',p:8.03,l:32,kv:8,hd:128,c:131072},
+{id:'gemma2-9b',n:'Gemma 2 9B',p:9.24,l:42,kv:8,hd:256,c:8192},
+{id:'gemma2-27b',n:'Gemma 2 27B',p:27.23,l:46,kv:16,hd:128,c:8192},
+{id:'llama31-70b',n:'Llama 3.1 70B',p:70,l:80,kv:8,hd:128,c:131072},
+{id:'custom',n:'Custom model',p:13,l:40,kv:8,hd:128,c:131072}];
+var Q=[['Q2_K',3.1593,'Low'],['Q3_K_M',3.9960,'Fair'],['Q4_K_M',4.8944,'Good'],['Q5_K_M',5.7036,'Very good'],['Q6_K',6.5633,'Near original'],['Q8_0',8.5008,'Near original'],['F16',16.0005,'Original']];
+var C=[2048,4096,8192,16384,32768,65536,131072];
+var GiB=1073741824;
+var ms=$('vr-model'),qs=$('vr-quant'),cs=$('vr-ctx');
+M.forEach(function(m){var o=document.createElement('option');o.value=m.id;o.textContent=m.n;ms.appendChild(o)});
+Q.forEach(function(q){var o=document.createElement('option');o.value=q[0];o.textContent=q[0]+' · '+q[2];qs.appendChild(o)});
+C.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=(c/1024)+'K ('+c.toLocaleString('en-US')+')';cs.appendChild(o)});
+ms.value='llama31-8b';qs.value='Q4_K_M';cs.value='8192';
+function cur(){return M.filter(function(m){return m.id===ms.value})[0]}
+function fill(){var m=cur();$('vr-p').value=m.p;$('vr-l').value=m.l;$('vr-kv').value=m.kv;$('vr-hd').value=m.hd;
+[].forEach.call(cs.options,function(o){o.disabled=+o.value>m.c});if(+cs.value>m.c)cs.value=String(Math.min(m.c,8192))}
+function num(id,d){var v=parseFloat($(id).value);return isFinite(v)&&v>=0?v:d}
+function g(b){var x=b/GiB;return (x<10?x.toFixed(1):Math.round(x))+' GB'}
+function est(bpw){var p=num('vr-p',0)*1e9,l=num('vr-l',0),kv=num('vr-kv',0),hd=num('vr-hd',0),ctx=+cs.value,kb=+$('vr-kvq').value,mg=num('vr-m',10)/100;
+var w=p*bpw/8,k=2*l*kv*hd*ctx*kb,m=(w+k)*mg;return {w:w,k:k,m:m,t:w+k+m}}
+function fit(t){var gpu=num('vr-gpu',0)*GiB,ram=num('vr-ram',0)*GiB;if(t<=gpu)return 'ok';if(t<=gpu+Math.max(0,ram-4*GiB))return 'part';return 'no'}
+var last='';
+function calc(){var q=Q.filter(function(x){return x[0]===qs.value})[0],e=est(q[1]);
+$('vr-total').innerHTML=g(e.t)+' <small>estimated memory for '+cur().n+' at '+q[0]+'</small>';
+$('vr-w').textContent=g(e.w);$('vr-k').textContent=g(e.k);$('vr-mm').textContent=g(e.m);
+$('vr-bw').style.width=(e.w/e.t*100)+'%';$('vr-bk').style.width=(e.k/e.t*100)+'%';$('vr-bm').style.width=(e.m/e.t*100)+'%';
+var f=fit(e.t),v=$('vr-verdict'),gpu=num('vr-gpu',0);v.className='vr-verdict vr-'+f;
+if(gpu===0&&f!=='no')v.innerHTML='<b>Runs on the CPU only.</b> It fits in system RAM, but expect only a few words per second. A graphics card with at least '+g(e.t)+' of memory would be much faster.';
+else if(f==='ok')v.innerHTML='<b>Fits on your GPU.</b> The whole model and its context fit in '+gpu+' GB of video memory, so it should run at GPU speed. You have about '+g(gpu*GiB-e.t)+' to spare.';
+else if(f==='part')v.innerHTML='<b>Runs, but partly on the CPU.</b> About '+g(e.t-gpu*GiB)+' would have to sit in system RAM, which is much slower. Try a smaller quantization or a shorter context, or see the table below for options that fit.';
+else v.innerHTML='<b>Too big for this PC.</b> It needs about '+g(e.t)+', more than your GPU and free system RAM together. Pick a smaller model or quantization.';
+var rows=$('vr-rows');rows.innerHTML='';Q.forEach(function(x){var r=est(x[1]),ff=fit(r.t),tr=document.createElement('tr');if(x[0]===q[0])tr.className='vr-sel';
+var lab={ok:'✓ Fits',part:'Partly',no:'✗ No'}[ff];if(gpu===0&&ff!=='no')lab='CPU only';
+[x[0],x[1].toFixed(2),g(r.t),x[2],lab].forEach(function(t,i){var td=document.createElement('td');td.textContent=t;if(i>0&&i!==3)td.className='n';if(i===3)td.className='n vr-hide-m';tr.appendChild(td)});rows.appendChild(tr)});
+var h='m='+ms.value+'&q='+qs.value+'&c='+cs.value+'&g='+num('vr-gpu',0)+'&r='+num('vr-ram',0);if(ms.value==='custom')h+='&p='+num('vr-p',0)+'&l='+num('vr-l',0)+'&kv='+num('vr-kv',0)+'&hd='+num('vr-hd',0);
+last=h;if(window.history&&history.replaceState){try{history.replaceState(null,'','#'+h)}catch(e){}}}
+function ev(n,p){try{if(typeof gtag==='function')gtag('event',n,p)}catch(e){}}
+function load(){var h=location.hash.replace(/^#/,'');if(!h)return false;var o={};h.split('&').forEach(function(kv){var a=kv.split('=');o[a[0]]=decodeURIComponent(a[1]||'')});
+if(o.m&&M.some(function(m){return m.id===o.m})){ms.value=o.m;fill()}if(o.q&&Q.some(function(q){return q[0]===o.q}))qs.value=o.q;if(o.c&&C.indexOf(+o.c)>-1)cs.value=o.c;
+if(o.g)$('vr-gpu').value=o.g;if(o.r)$('vr-ram').value=o.r;if(o.m==='custom'){['p','l','kv','hd'].forEach(function(k){if(o[k])$('vr-'+k).value=o[k]})}return true}
+ms.addEventListener('change',function(){fill();calc();ev('vram_model',{model:ms.value})});
+[qs,cs,$('vr-kvq')].forEach(function(el){el.addEventListener('change',function(){calc();if(el===qs)ev('vram_quant',{quant:qs.value})})});
+['vr-gpu','vr-ram','vr-m'].forEach(function(i){$(i).addEventListener('input',calc)});
+['vr-p','vr-l','vr-kv','vr-hd'].forEach(function(i){$(i).addEventListener('input',function(){if(ms.value!=='custom'){ms.value='custom';[].forEach.call(cs.options,function(o){o.disabled=false})}calc()})});
+$('vr-share').addEventListener('click',function(){var b=this,u=location.href.split('#')[0]+'#'+last;function done(){b.textContent='Link copied ✓';$('vr-live').textContent='Link copied';setTimeout(function(){b.textContent='Copy link to this setup'},1600)}
+if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(done,function(){});else{var t=document.createElement('textarea');t.value=u;document.body.appendChild(t);t.select();try{document.execCommand('copy');done()}catch(e){}document.body.removeChild(t)}ev('vram_share',{model:ms.value})});
+fill();if(load())ev('vram_shared_open',{model:ms.value});calc();
+window.addEventListener('hashchange',function(){if(location.hash.slice(1)!==last&&load())calc()});
+})();
+</script>
+</div>
+<p style="font:13px system-ui,sans-serif;color:#5b667a">Live version and guide: <a href="https://proarticleshub.com/local-llm-vram-calculator/">proarticleshub.com/local-llm-vram-calculator</a></p>
+</main>
+</body>
+</html>
